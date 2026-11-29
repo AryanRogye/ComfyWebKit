@@ -360,8 +360,11 @@ This runs the following command from the repository root and forwards any extra
 arguments you supply:
 
 ```sh
-Tools/Scripts/build-webkit --release --cmake --makeargs="-j5" --cmakeargs="-DCMAKE_OSX_DEPLOYMENT_TARGET=<deployment-target>"
+Tools/Scripts/build-webkit --release --cmake --makeargs="-j5" --cmakeargs="-DCMAKE_OSX_DEPLOYMENT_TARGET=15.4 -DENABLE_BACK_FORWARD_LIST_SWIFT=OFF"
 ```
+
+This uses the C++ back/forward list implementation while the Swift implementation
+is being investigated for a navigation crash.
 
 To include debug symbols in a release build:
 
