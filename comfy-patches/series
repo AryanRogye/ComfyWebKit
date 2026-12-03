@@ -13,3 +13,4 @@
 0013-update-cocoa-proxy-and-websocket-handling.patch
 0014-checking-for-incorrect-frames.patch
 0015-normalize-javascriptcore-and-webcore-xcode-project-metadata.patch
+0016-making-windowocclusiondetectionenabled-public.patch

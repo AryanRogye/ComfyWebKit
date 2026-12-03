@@ -1,0 +1,52 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: AryanRogye <aryan.rogye@gmail.com>
+Date: Wed, 02 Dec 2026 20:17:46 -0600
+Subject: [PATCH] making _windowOcclusionDetectionEnabled public
+
+---
+diff --git a/Source/WebKit/UIProcess/API/Cocoa/WKWebView.h b/Source/WebKit/UIProcess/API/Cocoa/WKWebView.h
+index 53c94c14ff4973c38f96b94659ac6725e43562a2..df302de5542e7dadc193e9ec0722a99c9e475810 100644
+--- a/Source/WebKit/UIProcess/API/Cocoa/WKWebView.h
++++ b/Source/WebKit/UIProcess/API/Cocoa/WKWebView.h
+@@ -236,6 +236,13 @@ typedef NS_ENUM(NSInteger, WKFullscreenState) {
+  */
+ @property (nonatomic, readonly) pid_t _webProcessIdentifier;
+ 
++#if TARGET_OS_OSX
++/*! @abstract A Boolean value indicating whether the web view checks its window's occlusion state when determining visibility.
++ @discussion The default value is YES. Set this property to NO to ignore window occlusion when determining whether the web view is visible.
++ */
++@property (nonatomic, setter=_setWindowOcclusionDetectionEnabled:) BOOL _windowOcclusionDetectionEnabled;
++#endif
++
+ /*! @abstract A Boolean value indicating whether there is a back item in
+  the back-forward list that can be navigated to.
+  @discussion @link WKWebView @/link is key-value observing (KVO) compliant
+diff --git a/Source/WebKit/UIProcess/API/Cocoa/WKWebView.mm b/Source/WebKit/UIProcess/API/Cocoa/WKWebView.mm
+index 082197451ecdfdd863fa82d7f4e0859a91c6c57a..2df0ad4b1f04da358ce8607c2c785bc03e80c07c 100644
+--- a/Source/WebKit/UIProcess/API/Cocoa/WKWebView.mm
++++ b/Source/WebKit/UIProcess/API/Cocoa/WKWebView.mm
+@@ -346,6 +346,10 @@ RetainPtr<NSError> nsErrorFromExceptionDetails(const std::optional<WebCore::Exce
+ 
+ @implementation WKWebView
+ 
++#if PLATFORM(MAC)
++@dynamic _windowOcclusionDetectionEnabled;
++#endif
++
+ WK_OBJECT_DISABLE_DISABLE_KVC_IVAR_ACCESS;
+ 
+ #if ENABLE(WEB_AUTHN)
+diff --git a/Source/WebKit/UIProcess/API/Cocoa/WKWebViewPrivate.h b/Source/WebKit/UIProcess/API/Cocoa/WKWebViewPrivate.h
+index bf57cd3b989c6ad83c6a2e75801dc24d3ed6eed2..c478b1bb47e39a4371b2431fdf87cfb4ed16a5ea 100644
+--- a/Source/WebKit/UIProcess/API/Cocoa/WKWebViewPrivate.h
++++ b/Source/WebKit/UIProcess/API/Cocoa/WKWebViewPrivate.h
+@@ -869,8 +869,6 @@ typedef NS_OPTIONS(NSUInteger, _WKWebViewDataType) {
+ 
+ @property (nonatomic, setter=_setAutomaticallyAdjustsContentInsets:) BOOL _automaticallyAdjustsContentInsets;
+ 
+-@property (nonatomic, setter=_setWindowOcclusionDetectionEnabled:) BOOL _windowOcclusionDetectionEnabled;
+-
+ @property (nonatomic, readonly) NSInteger _spellCheckerDocumentTag WK_API_AVAILABLE(macos(10.14));
+ 
+ // When using _minimumLayoutWidth, the web content will lay out to the intrinsic height
