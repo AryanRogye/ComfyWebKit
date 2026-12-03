@@ -15,3 +15,4 @@
 0015-normalize-javascriptcore-and-webcore-xcode-project-metadata.patch
 0016-making-windowocclusiondetectionenabled-public.patch
 0017-add-wkwebview-setpageactive-for-background-tabs.patch
+0018-fix-web-inspector-worker-logging-channels.patch

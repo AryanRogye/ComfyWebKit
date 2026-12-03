@@ -1,0 +1,1098 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: AryanRogye <aryan.rogye@gmail.com>
+Date: Thu, 03 Dec 2026 00:08:31 -0600
+Subject: [PATCH] Fix Web Inspector worker logging channels
+
+---
+diff --git a/LayoutTests/inspector/worker/console-basic-expected.txt b/LayoutTests/inspector/worker/console-basic-expected.txt
+index 803ae319a7275ae40cddf31146199946fc6db62f..6b746c881fae9c117f5cdfefc3baf1a1aaeb7a95 100644
+--- a/LayoutTests/inspector/worker/console-basic-expected.txt
++++ b/LayoutTests/inspector/worker/console-basic-expected.txt
+@@ -2,6 +2,12 @@ Test for ConsoleAgent in a Worker.
+ 
+ 
+ == Running test suite: Worker.Console.basic
++-- Running test case: Worker.Console.LoggingChannels
++PASS: Page target should expose Console.getLoggingChannels.
++PASS: Page target should expose Console.setLoggingChannelLevel.
++PASS: Worker target should not expose Console.getLoggingChannels.
++PASS: Worker target should not expose Console.setLoggingChannelLevel.
++
+ -- Running test case: Worker.Console.log
+ PASS: ConsoleMessage parameter RemoteObjects should be from the Worker target.
+ {
+diff --git a/LayoutTests/inspector/worker/console-basic.html b/LayoutTests/inspector/worker/console-basic.html
+index 2a221b2520894e3388fb61405eb0bcdad128dccc..e763505e32556baff6085a0765461be8ffbacd0b 100644
+--- a/LayoutTests/inspector/worker/console-basic.html
++++ b/LayoutTests/inspector/worker/console-basic.html
+@@ -65,6 +65,19 @@ function test()
+         })
+     }
+ 
++    suite.addTestCase({
++        name: "Worker.Console.LoggingChannels",
++        description: "Logging channel commands should only exist for supported targets.",
++        test(resolve) {
++            InspectorTest.expectTrue(mainTarget.hasCommand("Console.getLoggingChannels"), "Page target should expose Console.getLoggingChannels.");
++            InspectorTest.expectTrue(mainTarget.hasCommand("Console.setLoggingChannelLevel"), "Page target should expose Console.setLoggingChannelLevel.");
++
++            InspectorTest.expectFalse(workerTarget.hasCommand("Console.getLoggingChannels"), "Worker target should not expose Console.getLoggingChannels.");
++            InspectorTest.expectFalse(workerTarget.hasCommand("Console.setLoggingChannelLevel"), "Worker target should not expose Console.setLoggingChannelLevel.");
++            resolve();
++        },
++    });
++
+     addConsoleTestCase({
+         name: "Worker.Console.log",
+         description: "console.log with multiple values should work.",
+diff --git a/Source/JavaScriptCore/inspector/protocol/Console.json b/Source/JavaScriptCore/inspector/protocol/Console.json
+index 72a10513be4394c7aa665b73e29ae4556a35be94..5f164b9a411e417ed50d060d045c1837aca8b52e 100644
+--- a/Source/JavaScriptCore/inspector/protocol/Console.json
++++ b/Source/JavaScriptCore/inspector/protocol/Console.json
+@@ -115,6 +115,7 @@
+         {
+             "name": "getLoggingChannels",
+             "description": "List of the different message sources that are non-default logging channels.",
++            "targetTypes": ["frame", "page"],
+             "returns": [
+                 { "name": "channels", "type": "array", "items": { "$ref": "Channel"}, "description": "Logging channels." }
+             ]
+@@ -122,6 +123,7 @@
+          {
+             "name": "setLoggingChannelLevel",
+             "description": "Modify the level of a channel.",
++            "targetTypes": ["frame", "page"],
+             "parameters": [
+                 { "name": "source", "$ref": "ChannelSource", "description": "Logging channel to modify." },
+                 { "name": "level", "$ref": "ChannelLevel", "description": "New level." }
+diff --git a/Source/WebInspectorUI/UserInterface/Controllers/ConsoleManager.js b/Source/WebInspectorUI/UserInterface/Controllers/ConsoleManager.js
+index 8e6486c50d09e71e9dd95eb43c886ff926498746..739118d8002eefbefbd64b9006120099d5160829 100644
+--- a/Source/WebInspectorUI/UserInterface/Controllers/ConsoleManager.js
++++ b/Source/WebInspectorUI/UserInterface/Controllers/ConsoleManager.js
+@@ -70,9 +70,9 @@ WI.ConsoleManager = class ConsoleManager extends WI.Object
+ 
+     // Static
+ 
+-    static supportsLogChannels()
++    static supportsLogChannels(target)
+     {
+-        return InspectorBackend.hasCommand("Console.getLoggingChannels");
++        return (target || InspectorBackend).hasCommand("Console.setLoggingChannelLevel");
+     }
+ 
+     static issueMatchSourceCode(issue, sourceCode)
+@@ -100,8 +100,10 @@ WI.ConsoleManager = class ConsoleManager extends WI.Object
+ 
+         this._setConsoleClearAPIEnabled(target);
+ 
+-        for (let channel of this._customLoggingChannels)
+-            target.ConsoleAgent.setLoggingChannelLevel(channel.source, channel.level);
++        if (WI.ConsoleManager.supportsLogChannels(target)) {
++            for (let channel of this._customLoggingChannels)
++                target.ConsoleAgent.setLoggingChannelLevel(channel.source, channel.level);
++        }
+     }
+ 
+     // Public
+@@ -274,7 +276,7 @@ WI.ConsoleManager = class ConsoleManager extends WI.Object
+     {
+         console.assert(target.hasDomain("Console"));
+ 
+-        if (!WI.ConsoleManager.supportsLogChannels())
++        if (!WI.ConsoleManager.supportsLogChannels(target))
+             return;
+ 
+         if (this._customLoggingChannels.length)
+diff --git a/Source/WebInspectorUI/UserInterface/Models/LoggingChannel.js b/Source/WebInspectorUI/UserInterface/Models/LoggingChannel.js
+index 5092a0916cf59e1f465039bc159c144d8481f256..0840b9d2e2c845b0531d279b46511c4052a70967 100644
+--- a/Source/WebInspectorUI/UserInterface/Models/LoggingChannel.js
++++ b/Source/WebInspectorUI/UserInterface/Models/LoggingChannel.js
+@@ -59,7 +59,7 @@ WI.LoggingChannel = class LoggingChannel
+         this._level = level;
+ 
+         for (let target of WI.targets) {
+-            if (target.hasDomain("Console"))
++            if (WI.ConsoleManager.supportsLogChannels(target))
+                 target.ConsoleAgent.setLoggingChannelLevel(this._source, this._level);
+         }
+     }
+diff --git a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/13.0/InspectorBackendCommands.js b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/13.0/InspectorBackendCommands.js
+index 69a99e247db99b63c80d20df45f9a2345b6ec2a8..ca206cb2da550ea2e8b852dde7daa9d1b7fe70e0 100644
+--- a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/13.0/InspectorBackendCommands.js
++++ b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/13.0/InspectorBackendCommands.js
+@@ -114,8 +114,8 @@ InspectorBackend.registerEnum("Console.ConsoleMessageType", {Log: "log", Dir: "d
+ InspectorBackend.registerCommand("Console.enable", null, [], []);
+ InspectorBackend.registerCommand("Console.disable", null, [], []);
+ InspectorBackend.registerCommand("Console.clearMessages", null, [], []);
+-InspectorBackend.registerCommand("Console.getLoggingChannels", null, [], ["channels"]);
+-InspectorBackend.registerCommand("Console.setLoggingChannelLevel", null, [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
++InspectorBackend.registerCommand("Console.getLoggingChannels", ["page"], [], ["channels"]);
++InspectorBackend.registerCommand("Console.setLoggingChannelLevel", ["page"], [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
+ InspectorBackend.registerEvent("Console.messageAdded", null, ["message"]);
+ InspectorBackend.registerEvent("Console.messageRepeatCountUpdated", null, ["count"]);
+ InspectorBackend.registerEvent("Console.messagesCleared", null, []);
+diff --git a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/13.4/InspectorBackendCommands.js b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/13.4/InspectorBackendCommands.js
+index 6a9c37bf5ba5d5211a44345161296a121b939e81..df9abea88eac9c496d95ea38edf5c4b2860b660c 100644
+--- a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/13.4/InspectorBackendCommands.js
++++ b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/13.4/InspectorBackendCommands.js
+@@ -126,8 +126,8 @@ InspectorBackend.registerEnum("Console.ConsoleMessageType", {Log: "log", Dir: "d
+ InspectorBackend.registerCommand("Console.enable", null, [], []);
+ InspectorBackend.registerCommand("Console.disable", null, [], []);
+ InspectorBackend.registerCommand("Console.clearMessages", null, [], []);
+-InspectorBackend.registerCommand("Console.getLoggingChannels", null, [], ["channels"]);
+-InspectorBackend.registerCommand("Console.setLoggingChannelLevel", null, [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
++InspectorBackend.registerCommand("Console.getLoggingChannels", ["page"], [], ["channels"]);
++InspectorBackend.registerCommand("Console.setLoggingChannelLevel", ["page"], [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
+ InspectorBackend.registerEvent("Console.messageAdded", null, ["message"]);
+ InspectorBackend.registerEvent("Console.messageRepeatCountUpdated", null, ["count"]);
+ InspectorBackend.registerEvent("Console.messagesCleared", null, []);
+diff --git a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/14.0/InspectorBackendCommands.js b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/14.0/InspectorBackendCommands.js
+index 820f43c11a95c7e1af402b64f9dd0929de61ca1c..89d4e2dff0ec86e505f9328a7f40decc04a30f44 100644
+--- a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/14.0/InspectorBackendCommands.js
++++ b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/14.0/InspectorBackendCommands.js
+@@ -146,8 +146,8 @@ InspectorBackend.registerEnum("Console.ConsoleMessageType", {Log: "log", Dir: "d
+ InspectorBackend.registerCommand("Console.enable", null, [], []);
+ InspectorBackend.registerCommand("Console.disable", null, [], []);
+ InspectorBackend.registerCommand("Console.clearMessages", null, [], []);
+-InspectorBackend.registerCommand("Console.getLoggingChannels", null, [], ["channels"]);
+-InspectorBackend.registerCommand("Console.setLoggingChannelLevel", null, [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
++InspectorBackend.registerCommand("Console.getLoggingChannels", ["page"], [], ["channels"]);
++InspectorBackend.registerCommand("Console.setLoggingChannelLevel", ["page"], [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
+ InspectorBackend.registerEvent("Console.messageAdded", null, ["message"]);
+ InspectorBackend.registerEvent("Console.messageRepeatCountUpdated", null, ["count"]);
+ InspectorBackend.registerEvent("Console.messagesCleared", null, []);
+diff --git a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/14.5/InspectorBackendCommands.js b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/14.5/InspectorBackendCommands.js
+index de0b5fbcdb9b812174ed7f4f1d38f7fe10ca2d85..4b5b85499304a5b7eea1c38598f286bdfe13bd07 100644
+--- a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/14.5/InspectorBackendCommands.js
++++ b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/14.5/InspectorBackendCommands.js
+@@ -147,8 +147,8 @@ InspectorBackend.registerEnum("Console.ConsoleMessageType", {Log: "log", Dir: "d
+ InspectorBackend.registerCommand("Console.enable", null, [], []);
+ InspectorBackend.registerCommand("Console.disable", null, [], []);
+ InspectorBackend.registerCommand("Console.clearMessages", null, [], []);
+-InspectorBackend.registerCommand("Console.getLoggingChannels", null, [], ["channels"]);
+-InspectorBackend.registerCommand("Console.setLoggingChannelLevel", null, [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
++InspectorBackend.registerCommand("Console.getLoggingChannels", ["page"], [], ["channels"]);
++InspectorBackend.registerCommand("Console.setLoggingChannelLevel", ["page"], [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
+ InspectorBackend.registerEvent("Console.messageAdded", null, ["message"]);
+ InspectorBackend.registerEvent("Console.messageRepeatCountUpdated", null, ["count"]);
+ InspectorBackend.registerEvent("Console.messagesCleared", null, []);
+diff --git a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/15.0/InspectorBackendCommands.js b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/15.0/InspectorBackendCommands.js
+index b59f9119587169f47ee8a8f5cd95226714b975e0..ced2bd69123417f6ce377f071a3875ba27e41f4e 100644
+--- a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/15.0/InspectorBackendCommands.js
++++ b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/15.0/InspectorBackendCommands.js
+@@ -151,8 +151,8 @@ InspectorBackend.registerEnum("Console.ConsoleMessageType", {Log: "log", Dir: "d
+ InspectorBackend.registerCommand("Console.enable", null, [], []);
+ InspectorBackend.registerCommand("Console.disable", null, [], []);
+ InspectorBackend.registerCommand("Console.clearMessages", null, [], []);
+-InspectorBackend.registerCommand("Console.getLoggingChannels", null, [], ["channels"]);
+-InspectorBackend.registerCommand("Console.setLoggingChannelLevel", null, [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
++InspectorBackend.registerCommand("Console.getLoggingChannels", ["page"], [], ["channels"]);
++InspectorBackend.registerCommand("Console.setLoggingChannelLevel", ["page"], [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
+ InspectorBackend.registerEvent("Console.messageAdded", null, ["message"]);
+ InspectorBackend.registerEvent("Console.messageRepeatCountUpdated", null, ["count"]);
+ InspectorBackend.registerEvent("Console.messagesCleared", null, []);
+diff --git a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/15.4/InspectorBackendCommands.js b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/15.4/InspectorBackendCommands.js
+index 241986da333aeb7883d2b1c3e1decd38c23a5d72..f60930f9f1bc857b803ed23acc2d7ffb697dc567 100644
+--- a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/15.4/InspectorBackendCommands.js
++++ b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/15.4/InspectorBackendCommands.js
+@@ -152,8 +152,8 @@ InspectorBackend.registerEnum("Console.ConsoleMessageType", {Log: "log", Dir: "d
+ InspectorBackend.registerCommand("Console.enable", null, [], []);
+ InspectorBackend.registerCommand("Console.disable", null, [], []);
+ InspectorBackend.registerCommand("Console.clearMessages", null, [], []);
+-InspectorBackend.registerCommand("Console.getLoggingChannels", null, [], ["channels"]);
+-InspectorBackend.registerCommand("Console.setLoggingChannelLevel", null, [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
++InspectorBackend.registerCommand("Console.getLoggingChannels", ["page"], [], ["channels"]);
++InspectorBackend.registerCommand("Console.setLoggingChannelLevel", ["page"], [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
+ InspectorBackend.registerEvent("Console.messageAdded", null, ["message"]);
+ InspectorBackend.registerEvent("Console.messageRepeatCountUpdated", null, ["count"]);
+ InspectorBackend.registerEvent("Console.messagesCleared", null, []);
+diff --git a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/16.0/InspectorBackendCommands.js b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/16.0/InspectorBackendCommands.js
+index 888400629dd0db49269cbbb2c2b8e6aeb6bea85e..1403f9000bee37704857d5a8d01151d0e2c3cb9e 100644
+--- a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/16.0/InspectorBackendCommands.js
++++ b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/16.0/InspectorBackendCommands.js
+@@ -153,8 +153,8 @@ InspectorBackend.registerEnum("Console.ConsoleMessageType", {Log: "log", Dir: "d
+ InspectorBackend.registerCommand("Console.enable", null, [], []);
+ InspectorBackend.registerCommand("Console.disable", null, [], []);
+ InspectorBackend.registerCommand("Console.clearMessages", null, [], []);
+-InspectorBackend.registerCommand("Console.getLoggingChannels", null, [], ["channels"]);
+-InspectorBackend.registerCommand("Console.setLoggingChannelLevel", null, [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
++InspectorBackend.registerCommand("Console.getLoggingChannels", ["page"], [], ["channels"]);
++InspectorBackend.registerCommand("Console.setLoggingChannelLevel", ["page"], [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
+ InspectorBackend.registerEvent("Console.messageAdded", null, ["message"]);
+ InspectorBackend.registerEvent("Console.messageRepeatCountUpdated", null, ["count"]);
+ InspectorBackend.registerEvent("Console.messagesCleared", null, []);
+diff --git a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/16.4/InspectorBackendCommands.js b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/16.4/InspectorBackendCommands.js
+index 99ca57ca767561bac5f4d5cfeaa80e722b52acd3..063ee3095741edf6d5bbcdcea9bfffa75819904d 100644
+--- a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/16.4/InspectorBackendCommands.js
++++ b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/16.4/InspectorBackendCommands.js
+@@ -154,8 +154,8 @@ InspectorBackend.registerEnum("Console.ConsoleMessageType", {Log: "log", Dir: "d
+ InspectorBackend.registerCommand("Console.enable", null, [], []);
+ InspectorBackend.registerCommand("Console.disable", null, [], []);
+ InspectorBackend.registerCommand("Console.clearMessages", null, [], []);
+-InspectorBackend.registerCommand("Console.getLoggingChannels", null, [], ["channels"]);
+-InspectorBackend.registerCommand("Console.setLoggingChannelLevel", null, [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
++InspectorBackend.registerCommand("Console.getLoggingChannels", ["page"], [], ["channels"]);
++InspectorBackend.registerCommand("Console.setLoggingChannelLevel", ["page"], [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
+ InspectorBackend.registerEvent("Console.messageAdded", null, ["message"]);
+ InspectorBackend.registerEvent("Console.messageRepeatCountUpdated", null, ["count", "timestamp"]);
+ InspectorBackend.registerEvent("Console.messagesCleared", null, []);
+diff --git a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/17.0/InspectorBackendCommands.js b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/17.0/InspectorBackendCommands.js
+index 1197b8bbc92509164e20eb802c03e7b3ca1ab16f..da552a282f34bfc616e57639c84658c239dde13a 100644
+--- a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/17.0/InspectorBackendCommands.js
++++ b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/17.0/InspectorBackendCommands.js
+@@ -155,8 +155,8 @@ InspectorBackend.registerEnum("Console.ConsoleMessageType", {Log: "log", Dir: "d
+ InspectorBackend.registerCommand("Console.enable", null, [], []);
+ InspectorBackend.registerCommand("Console.disable", null, [], []);
+ InspectorBackend.registerCommand("Console.clearMessages", null, [], []);
+-InspectorBackend.registerCommand("Console.getLoggingChannels", null, [], ["channels"]);
+-InspectorBackend.registerCommand("Console.setLoggingChannelLevel", null, [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
++InspectorBackend.registerCommand("Console.getLoggingChannels", ["page"], [], ["channels"]);
++InspectorBackend.registerCommand("Console.setLoggingChannelLevel", ["page"], [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
+ InspectorBackend.registerEvent("Console.messageAdded", null, ["message"]);
+ InspectorBackend.registerEvent("Console.messageRepeatCountUpdated", null, ["count", "timestamp"]);
+ InspectorBackend.registerEvent("Console.messagesCleared", null, ["reason"]);
+diff --git a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/17.2/InspectorBackendCommands.js b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/17.2/InspectorBackendCommands.js
+index 4cccce5342ee18f9ef19b1d333f0f53433ae86b1..36bc41de198a37a55a60fe32d83eee9caab5d398 100644
+--- a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/17.2/InspectorBackendCommands.js
++++ b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/17.2/InspectorBackendCommands.js
+@@ -156,8 +156,8 @@ InspectorBackend.registerEnum("Console.ConsoleMessageType", {Log: "log", Dir: "d
+ InspectorBackend.registerCommand("Console.enable", null, [], []);
+ InspectorBackend.registerCommand("Console.disable", null, [], []);
+ InspectorBackend.registerCommand("Console.clearMessages", null, [], []);
+-InspectorBackend.registerCommand("Console.getLoggingChannels", null, [], ["channels"]);
+-InspectorBackend.registerCommand("Console.setLoggingChannelLevel", null, [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
++InspectorBackend.registerCommand("Console.getLoggingChannels", ["page"], [], ["channels"]);
++InspectorBackend.registerCommand("Console.setLoggingChannelLevel", ["page"], [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
+ InspectorBackend.registerEvent("Console.messageAdded", null, ["message"]);
+ InspectorBackend.registerEvent("Console.messageRepeatCountUpdated", null, ["count", "timestamp"]);
+ InspectorBackend.registerEvent("Console.messagesCleared", null, ["reason"]);
+diff --git a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/17.4/InspectorBackendCommands.js b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/17.4/InspectorBackendCommands.js
+index a6ba407eeb1450839fa2b5f7cc4aaae331404e0b..708d4742b6cb16059e3c8dc41b3c91dd0a3d838b 100644
+--- a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/17.4/InspectorBackendCommands.js
++++ b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/17.4/InspectorBackendCommands.js
+@@ -148,8 +148,8 @@ InspectorBackend.registerEnum("Console.ConsoleMessageType", {Log: "log", Dir: "d
+ InspectorBackend.registerCommand("Console.enable", null, [], []);
+ InspectorBackend.registerCommand("Console.disable", null, [], []);
+ InspectorBackend.registerCommand("Console.clearMessages", null, [], []);
+-InspectorBackend.registerCommand("Console.getLoggingChannels", null, [], ["channels"]);
+-InspectorBackend.registerCommand("Console.setLoggingChannelLevel", null, [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
++InspectorBackend.registerCommand("Console.getLoggingChannels", ["page"], [], ["channels"]);
++InspectorBackend.registerCommand("Console.setLoggingChannelLevel", ["page"], [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
+ InspectorBackend.registerEvent("Console.messageAdded", null, ["message"]);
+ InspectorBackend.registerEvent("Console.messageRepeatCountUpdated", null, ["count", "timestamp"]);
+ InspectorBackend.registerEvent("Console.messagesCleared", null, ["reason"]);
+diff --git a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/18.0/InspectorBackendCommands.js b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/18.0/InspectorBackendCommands.js
+index 601666f424476fd4155bfbf199bddfede3ddf83e..726f089e8d8b64ed21239afc2887757502323b8c 100644
+--- a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/18.0/InspectorBackendCommands.js
++++ b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/18.0/InspectorBackendCommands.js
+@@ -157,8 +157,8 @@ InspectorBackend.registerCommand("Console.enable", null, [], []);
+ InspectorBackend.registerCommand("Console.disable", null, [], []);
+ InspectorBackend.registerCommand("Console.clearMessages", null, [], []);
+ InspectorBackend.registerCommand("Console.setConsoleClearAPIEnabled", null, [{"name": "enable", "type": "boolean"}], []);
+-InspectorBackend.registerCommand("Console.getLoggingChannels", null, [], ["channels"]);
+-InspectorBackend.registerCommand("Console.setLoggingChannelLevel", null, [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
++InspectorBackend.registerCommand("Console.getLoggingChannels", ["page"], [], ["channels"]);
++InspectorBackend.registerCommand("Console.setLoggingChannelLevel", ["page"], [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
+ InspectorBackend.registerEvent("Console.messageAdded", null, ["message"]);
+ InspectorBackend.registerEvent("Console.messageRepeatCountUpdated", null, ["count", "timestamp"]);
+ InspectorBackend.registerEvent("Console.messagesCleared", null, ["reason"]);
+diff --git a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/18.2/InspectorBackendCommands.js b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/18.2/InspectorBackendCommands.js
+index ac16c501980a1f70aedc9e71b205fe9ba1e61320..f866d4c45b02f5bcba0f84c32c95fd4f23163891 100644
+--- a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/18.2/InspectorBackendCommands.js
++++ b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/18.2/InspectorBackendCommands.js
+@@ -157,8 +157,8 @@ InspectorBackend.registerCommand("Console.enable", null, [], []);
+ InspectorBackend.registerCommand("Console.disable", null, [], []);
+ InspectorBackend.registerCommand("Console.clearMessages", null, [], []);
+ InspectorBackend.registerCommand("Console.setConsoleClearAPIEnabled", null, [{"name": "enable", "type": "boolean"}], []);
+-InspectorBackend.registerCommand("Console.getLoggingChannels", null, [], ["channels"]);
+-InspectorBackend.registerCommand("Console.setLoggingChannelLevel", null, [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
++InspectorBackend.registerCommand("Console.getLoggingChannels", ["page"], [], ["channels"]);
++InspectorBackend.registerCommand("Console.setLoggingChannelLevel", ["page"], [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
+ InspectorBackend.registerEvent("Console.messageAdded", null, ["message"]);
+ InspectorBackend.registerEvent("Console.messageRepeatCountUpdated", null, ["count", "timestamp"]);
+ InspectorBackend.registerEvent("Console.messagesCleared", null, ["reason"]);
+diff --git a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/18.4/InspectorBackendCommands.js b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/18.4/InspectorBackendCommands.js
+index 0a4fd94044ba7bdacf1fd4d396d2e3d98d6a5d8b..606b45e499c6932b5f7f57b75a4c17edd8c460d6 100644
+--- a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/18.4/InspectorBackendCommands.js
++++ b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/18.4/InspectorBackendCommands.js
+@@ -157,8 +157,8 @@ InspectorBackend.registerCommand("Console.enable", null, [], []);
+ InspectorBackend.registerCommand("Console.disable", null, [], []);
+ InspectorBackend.registerCommand("Console.clearMessages", null, [], []);
+ InspectorBackend.registerCommand("Console.setConsoleClearAPIEnabled", null, [{"name": "enable", "type": "boolean"}], []);
+-InspectorBackend.registerCommand("Console.getLoggingChannels", null, [], ["channels"]);
+-InspectorBackend.registerCommand("Console.setLoggingChannelLevel", null, [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
++InspectorBackend.registerCommand("Console.getLoggingChannels", ["page"], [], ["channels"]);
++InspectorBackend.registerCommand("Console.setLoggingChannelLevel", ["page"], [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
+ InspectorBackend.registerEvent("Console.messageAdded", null, ["message"]);
+ InspectorBackend.registerEvent("Console.messageRepeatCountUpdated", null, ["count", "timestamp"]);
+ InspectorBackend.registerEvent("Console.messagesCleared", null, ["reason"]);
+diff --git a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/26.0/InspectorBackendCommands.js b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/26.0/InspectorBackendCommands.js
+index 00e82f1639c90d159e6d0a73a2aa2c197c2ef608..3875d96439713d94e34b845d926d3ff4155b42b1 100644
+--- a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/26.0/InspectorBackendCommands.js
++++ b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/26.0/InspectorBackendCommands.js
+@@ -158,8 +158,8 @@ InspectorBackend.registerCommand("Console.enable", null, [], []);
+ InspectorBackend.registerCommand("Console.disable", null, [], []);
+ InspectorBackend.registerCommand("Console.clearMessages", null, [], []);
+ InspectorBackend.registerCommand("Console.setConsoleClearAPIEnabled", null, [{"name": "enable", "type": "boolean"}], []);
+-InspectorBackend.registerCommand("Console.getLoggingChannels", null, [], ["channels"]);
+-InspectorBackend.registerCommand("Console.setLoggingChannelLevel", null, [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
++InspectorBackend.registerCommand("Console.getLoggingChannels", ["page"], [], ["channels"]);
++InspectorBackend.registerCommand("Console.setLoggingChannelLevel", ["page"], [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
+ InspectorBackend.registerEvent("Console.messageAdded", null, ["message"]);
+ InspectorBackend.registerEvent("Console.messageRepeatCountUpdated", null, ["count", "timestamp"]);
+ InspectorBackend.registerEvent("Console.messagesCleared", null, ["reason"]);
+diff --git a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/26.2/InspectorBackendCommands.js b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/26.2/InspectorBackendCommands.js
+index 03a9dec56e35c16551b84c600ba7b2d9205d892b..b01b980fe30ec1151ab8dc941332ee78e82f6e72 100644
+--- a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/26.2/InspectorBackendCommands.js
++++ b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/26.2/InspectorBackendCommands.js
+@@ -158,8 +158,8 @@ InspectorBackend.registerCommand("Console.enable", null, [], []);
+ InspectorBackend.registerCommand("Console.disable", null, [], []);
+ InspectorBackend.registerCommand("Console.clearMessages", null, [], []);
+ InspectorBackend.registerCommand("Console.setConsoleClearAPIEnabled", null, [{"name": "enable", "type": "boolean"}], []);
+-InspectorBackend.registerCommand("Console.getLoggingChannels", null, [], ["channels"]);
+-InspectorBackend.registerCommand("Console.setLoggingChannelLevel", null, [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
++InspectorBackend.registerCommand("Console.getLoggingChannels", ["frame", "page"], [], ["channels"]);
++InspectorBackend.registerCommand("Console.setLoggingChannelLevel", ["frame", "page"], [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
+ InspectorBackend.registerEvent("Console.messageAdded", null, ["message"]);
+ InspectorBackend.registerEvent("Console.messageRepeatCountUpdated", null, ["count", "timestamp"]);
+ InspectorBackend.registerEvent("Console.messagesCleared", null, ["reason"]);
+diff --git a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/26.4/InspectorBackendCommands.js b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/26.4/InspectorBackendCommands.js
+index 2c168dd98214337b341c4aea9fe416f3db25123a..fcc6b1fb61bcda1a52369b61258e6f20980168d1 100644
+--- a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/26.4/InspectorBackendCommands.js
++++ b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/iOS/26.4/InspectorBackendCommands.js
+@@ -158,8 +158,8 @@ InspectorBackend.registerCommand("Console.enable", null, [], []);
+ InspectorBackend.registerCommand("Console.disable", null, [], []);
+ InspectorBackend.registerCommand("Console.clearMessages", null, [], []);
+ InspectorBackend.registerCommand("Console.setConsoleClearAPIEnabled", null, [{"name": "enable", "type": "boolean"}], []);
+-InspectorBackend.registerCommand("Console.getLoggingChannels", null, [], ["channels"]);
+-InspectorBackend.registerCommand("Console.setLoggingChannelLevel", null, [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
++InspectorBackend.registerCommand("Console.getLoggingChannels", ["frame", "page"], [], ["channels"]);
++InspectorBackend.registerCommand("Console.setLoggingChannelLevel", ["frame", "page"], [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
+ InspectorBackend.registerEvent("Console.messageAdded", null, ["message"]);
+ InspectorBackend.registerEvent("Console.messageRepeatCountUpdated", null, ["count", "timestamp"]);
+ InspectorBackend.registerEvent("Console.messagesCleared", null, ["reason"]);
+diff --git a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/13.0/InspectorBackendCommands.js b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/13.0/InspectorBackendCommands.js
+index a87dd7d6a1190c63b5166e91f09ab8830207e13c..b4bf8fa057d200b0db4812a3ba5c86fa86d4a292 100644
+--- a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/13.0/InspectorBackendCommands.js
++++ b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/13.0/InspectorBackendCommands.js
+@@ -153,8 +153,8 @@ InspectorBackend.registerEnum("Console.ConsoleMessageType", {Log: "log", Dir: "d
+ InspectorBackend.registerCommand("Console.enable", null, [], []);
+ InspectorBackend.registerCommand("Console.disable", null, [], []);
+ InspectorBackend.registerCommand("Console.clearMessages", null, [], []);
+-InspectorBackend.registerCommand("Console.getLoggingChannels", null, [], ["channels"]);
+-InspectorBackend.registerCommand("Console.setLoggingChannelLevel", null, [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
++InspectorBackend.registerCommand("Console.getLoggingChannels", ["page"], [], ["channels"]);
++InspectorBackend.registerCommand("Console.setLoggingChannelLevel", ["page"], [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
+ InspectorBackend.registerEvent("Console.messageAdded", null, ["message"]);
+ InspectorBackend.registerEvent("Console.messageRepeatCountUpdated", null, ["count"]);
+ InspectorBackend.registerEvent("Console.messagesCleared", null, []);
+diff --git a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/13.3/InspectorBackendCommands.js b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/13.3/InspectorBackendCommands.js
+index 2b1ffbc8a358db29e29ff7178c940e0b25b9ebf8..4afde53cd5f2ccc87300c50c7c17feba9382bc8c 100644
+--- a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/13.3/InspectorBackendCommands.js
++++ b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/13.3/InspectorBackendCommands.js
+@@ -154,8 +154,8 @@ InspectorBackend.registerEnum("Console.ConsoleMessageType", {Log: "log", Dir: "d
+ InspectorBackend.registerCommand("Console.enable", null, [], []);
+ InspectorBackend.registerCommand("Console.disable", null, [], []);
+ InspectorBackend.registerCommand("Console.clearMessages", null, [], []);
+-InspectorBackend.registerCommand("Console.getLoggingChannels", null, [], ["channels"]);
+-InspectorBackend.registerCommand("Console.setLoggingChannelLevel", null, [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
++InspectorBackend.registerCommand("Console.getLoggingChannels", ["page"], [], ["channels"]);
++InspectorBackend.registerCommand("Console.setLoggingChannelLevel", ["page"], [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
+ InspectorBackend.registerEvent("Console.messageAdded", null, ["message"]);
+ InspectorBackend.registerEvent("Console.messageRepeatCountUpdated", null, ["count", "timestamp"]);
+ InspectorBackend.registerEvent("Console.messagesCleared", null, []);
+diff --git a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/14.0/InspectorBackendCommands.js b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/14.0/InspectorBackendCommands.js
+index 27fd9d356f24c518bb828660379ffa371200d121..34fff279a6a5b14f78867e557cb6fa4b1dfa3957 100644
+--- a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/14.0/InspectorBackendCommands.js
++++ b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/14.0/InspectorBackendCommands.js
+@@ -155,8 +155,8 @@ InspectorBackend.registerEnum("Console.ConsoleMessageType", {Log: "log", Dir: "d
+ InspectorBackend.registerCommand("Console.enable", null, [], []);
+ InspectorBackend.registerCommand("Console.disable", null, [], []);
+ InspectorBackend.registerCommand("Console.clearMessages", null, [], []);
+-InspectorBackend.registerCommand("Console.getLoggingChannels", null, [], ["channels"]);
+-InspectorBackend.registerCommand("Console.setLoggingChannelLevel", null, [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
++InspectorBackend.registerCommand("Console.getLoggingChannels", ["page"], [], ["channels"]);
++InspectorBackend.registerCommand("Console.setLoggingChannelLevel", ["page"], [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
+ InspectorBackend.registerEvent("Console.messageAdded", null, ["message"]);
+ InspectorBackend.registerEvent("Console.messageRepeatCountUpdated", null, ["count", "timestamp"]);
+ InspectorBackend.registerEvent("Console.messagesCleared", null, ["reason"]);
+diff --git a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/14.2/InspectorBackendCommands.js b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/14.2/InspectorBackendCommands.js
+index 3f28e2aaf04751fda7417c8764dadfd8434d2c8e..6216ddc6c7cfc1ddc98af24b357eeb381af56abb 100644
+--- a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/14.2/InspectorBackendCommands.js
++++ b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/14.2/InspectorBackendCommands.js
+@@ -156,8 +156,8 @@ InspectorBackend.registerEnum("Console.ConsoleMessageType", {Log: "log", Dir: "d
+ InspectorBackend.registerCommand("Console.enable", null, [], []);
+ InspectorBackend.registerCommand("Console.disable", null, [], []);
+ InspectorBackend.registerCommand("Console.clearMessages", null, [], []);
+-InspectorBackend.registerCommand("Console.getLoggingChannels", null, [], ["channels"]);
+-InspectorBackend.registerCommand("Console.setLoggingChannelLevel", null, [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
++InspectorBackend.registerCommand("Console.getLoggingChannels", ["page"], [], ["channels"]);
++InspectorBackend.registerCommand("Console.setLoggingChannelLevel", ["page"], [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
+ InspectorBackend.registerEvent("Console.messageAdded", null, ["message"]);
+ InspectorBackend.registerEvent("Console.messageRepeatCountUpdated", null, ["count", "timestamp"]);
+ InspectorBackend.registerEvent("Console.messagesCleared", null, ["reason"]);
+diff --git a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/14.4/InspectorBackendCommands.js b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/14.4/InspectorBackendCommands.js
+index bed3e92db5d5705211ac52df8d4a7dc00a546384..916e8e9ef66153050642dcf5e29b501688b9e3f6 100644
+--- a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/14.4/InspectorBackendCommands.js
++++ b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/14.4/InspectorBackendCommands.js
+@@ -156,8 +156,8 @@ InspectorBackend.registerEnum("Console.ConsoleMessageType", {Log: "log", Dir: "d
+ InspectorBackend.registerCommand("Console.enable", null, [], []);
+ InspectorBackend.registerCommand("Console.disable", null, [], []);
+ InspectorBackend.registerCommand("Console.clearMessages", null, [], []);
+-InspectorBackend.registerCommand("Console.getLoggingChannels", null, [], ["channels"]);
+-InspectorBackend.registerCommand("Console.setLoggingChannelLevel", null, [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
++InspectorBackend.registerCommand("Console.getLoggingChannels", ["page"], [], ["channels"]);
++InspectorBackend.registerCommand("Console.setLoggingChannelLevel", ["page"], [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
+ InspectorBackend.registerEvent("Console.messageAdded", null, ["message"]);
+ InspectorBackend.registerEvent("Console.messageRepeatCountUpdated", null, ["count", "timestamp"]);
+ InspectorBackend.registerEvent("Console.messagesCleared", null, ["reason"]);
+diff --git a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/15.0/InspectorBackendCommands.js b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/15.0/InspectorBackendCommands.js
+index 52d8aeb896c5cf2ace56331357e32e1453566037..ac0e17a3aefe51b3eb51fb05a21ee7b5e88dbf2d 100644
+--- a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/15.0/InspectorBackendCommands.js
++++ b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/15.0/InspectorBackendCommands.js
+@@ -157,8 +157,8 @@ InspectorBackend.registerCommand("Console.enable", null, [], []);
+ InspectorBackend.registerCommand("Console.disable", null, [], []);
+ InspectorBackend.registerCommand("Console.clearMessages", null, [], []);
+ InspectorBackend.registerCommand("Console.setConsoleClearAPIEnabled", null, [{"name": "enable", "type": "boolean"}], []);
+-InspectorBackend.registerCommand("Console.getLoggingChannels", null, [], ["channels"]);
+-InspectorBackend.registerCommand("Console.setLoggingChannelLevel", null, [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
++InspectorBackend.registerCommand("Console.getLoggingChannels", ["page"], [], ["channels"]);
++InspectorBackend.registerCommand("Console.setLoggingChannelLevel", ["page"], [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
+ InspectorBackend.registerEvent("Console.messageAdded", null, ["message"]);
+ InspectorBackend.registerEvent("Console.messageRepeatCountUpdated", null, ["count", "timestamp"]);
+ InspectorBackend.registerEvent("Console.messagesCleared", null, ["reason"]);
+diff --git a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/15.2/InspectorBackendCommands.js b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/15.2/InspectorBackendCommands.js
+index be1f5edf6ec892bce12e71f81d0f4f6d55c24817..5dade93ab286c6fde45517578ac94eb0519e0aa7 100644
+--- a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/15.2/InspectorBackendCommands.js
++++ b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/15.2/InspectorBackendCommands.js
+@@ -157,8 +157,8 @@ InspectorBackend.registerCommand("Console.enable", null, [], []);
+ InspectorBackend.registerCommand("Console.disable", null, [], []);
+ InspectorBackend.registerCommand("Console.clearMessages", null, [], []);
+ InspectorBackend.registerCommand("Console.setConsoleClearAPIEnabled", null, [{"name": "enable", "type": "boolean"}], []);
+-InspectorBackend.registerCommand("Console.getLoggingChannels", null, [], ["channels"]);
+-InspectorBackend.registerCommand("Console.setLoggingChannelLevel", null, [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
++InspectorBackend.registerCommand("Console.getLoggingChannels", ["page"], [], ["channels"]);
++InspectorBackend.registerCommand("Console.setLoggingChannelLevel", ["page"], [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
+ InspectorBackend.registerEvent("Console.messageAdded", null, ["message"]);
+ InspectorBackend.registerEvent("Console.messageRepeatCountUpdated", null, ["count", "timestamp"]);
+ InspectorBackend.registerEvent("Console.messagesCleared", null, ["reason"]);
+diff --git a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/15.4/InspectorBackendCommands.js b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/15.4/InspectorBackendCommands.js
+index 4831f806382961d48800d6ee96eaa9ad85577578..02f885ed9ee012d0a6812f7c768138b761c0dfd8 100644
+--- a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/15.4/InspectorBackendCommands.js
++++ b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/15.4/InspectorBackendCommands.js
+@@ -157,8 +157,8 @@ InspectorBackend.registerCommand("Console.enable", null, [], []);
+ InspectorBackend.registerCommand("Console.disable", null, [], []);
+ InspectorBackend.registerCommand("Console.clearMessages", null, [], []);
+ InspectorBackend.registerCommand("Console.setConsoleClearAPIEnabled", null, [{"name": "enable", "type": "boolean"}], []);
+-InspectorBackend.registerCommand("Console.getLoggingChannels", null, [], ["channels"]);
+-InspectorBackend.registerCommand("Console.setLoggingChannelLevel", null, [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
++InspectorBackend.registerCommand("Console.getLoggingChannels", ["page"], [], ["channels"]);
++InspectorBackend.registerCommand("Console.setLoggingChannelLevel", ["page"], [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
+ InspectorBackend.registerEvent("Console.messageAdded", null, ["message"]);
+ InspectorBackend.registerEvent("Console.messageRepeatCountUpdated", null, ["count", "timestamp"]);
+ InspectorBackend.registerEvent("Console.messagesCleared", null, ["reason"]);
+diff --git a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/26.0/InspectorBackendCommands.js b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/26.0/InspectorBackendCommands.js
+index a69e85decc682bed3ae97d5807e36a036139f8fd..60215ef11987d222e08ebf13d9efb3bcc23e7a95 100644
+--- a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/26.0/InspectorBackendCommands.js
++++ b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/26.0/InspectorBackendCommands.js
+@@ -158,8 +158,8 @@ InspectorBackend.registerCommand("Console.enable", null, [], []);
+ InspectorBackend.registerCommand("Console.disable", null, [], []);
+ InspectorBackend.registerCommand("Console.clearMessages", null, [], []);
+ InspectorBackend.registerCommand("Console.setConsoleClearAPIEnabled", null, [{"name": "enable", "type": "boolean"}], []);
+-InspectorBackend.registerCommand("Console.getLoggingChannels", null, [], ["channels"]);
+-InspectorBackend.registerCommand("Console.setLoggingChannelLevel", null, [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
++InspectorBackend.registerCommand("Console.getLoggingChannels", ["page"], [], ["channels"]);
++InspectorBackend.registerCommand("Console.setLoggingChannelLevel", ["page"], [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
+ InspectorBackend.registerEvent("Console.messageAdded", null, ["message"]);
+ InspectorBackend.registerEvent("Console.messageRepeatCountUpdated", null, ["count", "timestamp"]);
+ InspectorBackend.registerEvent("Console.messagesCleared", null, ["reason"]);
+diff --git a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/26.2/InspectorBackendCommands.js b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/26.2/InspectorBackendCommands.js
+index 4aa545e7c21a5313d1764244ba716d6149ee2cd2..974b4cd6d481b6c78b31b62e2cb485aced2bbf60 100644
+--- a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/26.2/InspectorBackendCommands.js
++++ b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/26.2/InspectorBackendCommands.js
+@@ -158,8 +158,8 @@ InspectorBackend.registerCommand("Console.enable", null, [], []);
+ InspectorBackend.registerCommand("Console.disable", null, [], []);
+ InspectorBackend.registerCommand("Console.clearMessages", null, [], []);
+ InspectorBackend.registerCommand("Console.setConsoleClearAPIEnabled", null, [{"name": "enable", "type": "boolean"}], []);
+-InspectorBackend.registerCommand("Console.getLoggingChannels", null, [], ["channels"]);
+-InspectorBackend.registerCommand("Console.setLoggingChannelLevel", null, [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
++InspectorBackend.registerCommand("Console.getLoggingChannels", ["frame", "page"], [], ["channels"]);
++InspectorBackend.registerCommand("Console.setLoggingChannelLevel", ["frame", "page"], [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
+ InspectorBackend.registerEvent("Console.messageAdded", null, ["message"]);
+ InspectorBackend.registerEvent("Console.messageRepeatCountUpdated", null, ["count", "timestamp"]);
+ InspectorBackend.registerEvent("Console.messagesCleared", null, ["reason"]);
+diff --git a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/26.4/InspectorBackendCommands.js b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/26.4/InspectorBackendCommands.js
+index d983a39868227c35145b0d838b555567c5644f5e..4cd2b1ff1c10fe9d86795d34c518e9e38661d3bd 100644
+--- a/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/26.4/InspectorBackendCommands.js
++++ b/Source/WebInspectorUI/UserInterface/Protocol/Legacy/macOS/26.4/InspectorBackendCommands.js
+@@ -158,8 +158,8 @@ InspectorBackend.registerCommand("Console.enable", null, [], []);
+ InspectorBackend.registerCommand("Console.disable", null, [], []);
+ InspectorBackend.registerCommand("Console.clearMessages", null, [], []);
+ InspectorBackend.registerCommand("Console.setConsoleClearAPIEnabled", null, [{"name": "enable", "type": "boolean"}], []);
+-InspectorBackend.registerCommand("Console.getLoggingChannels", null, [], ["channels"]);
+-InspectorBackend.registerCommand("Console.setLoggingChannelLevel", null, [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
++InspectorBackend.registerCommand("Console.getLoggingChannels", ["frame", "page"], [], ["channels"]);
++InspectorBackend.registerCommand("Console.setLoggingChannelLevel", ["frame", "page"], [{"name": "source", "type": "string"}, {"name": "level", "type": "string"}], []);
+ InspectorBackend.registerEvent("Console.messageAdded", null, ["message"]);
+ InspectorBackend.registerEvent("Console.messageRepeatCountUpdated", null, ["count", "timestamp"]);
+ InspectorBackend.registerEvent("Console.messagesCleared", null, ["reason"]);
+diff --git a/Source/WebInspectorUI/Versions/Inspector-iOS-13.0.json b/Source/WebInspectorUI/Versions/Inspector-iOS-13.0.json
+index fa4fa1d25343eedef103b8fd18597741741a7b0e..83f4d0bd996f70957c4aaa15b292e2ab1c7fb198 100644
+--- a/Source/WebInspectorUI/Versions/Inspector-iOS-13.0.json
++++ b/Source/WebInspectorUI/Versions/Inspector-iOS-13.0.json
+@@ -834,6 +834,7 @@
+         {
+             "name": "getLoggingChannels",
+             "description": "List of the different message sources that are non-default logging channels.",
++            "targetTypes": ["page"],
+             "returns": [
+                 { "name": "channels", "type": "array", "items": { "$ref": "Channel"}, "description": "Logging channels." }
+             ]
+@@ -841,6 +842,7 @@
+          {
+             "name": "setLoggingChannelLevel",
+             "description": "Modify the level of a channel.",
++            "targetTypes": ["page"],
+             "parameters": [
+                 { "name": "source", "$ref": "ChannelSource", "description": "Logging channel to modify." },
+                 { "name": "level", "$ref": "ChannelLevel", "description": "New level." }
+diff --git a/Source/WebInspectorUI/Versions/Inspector-iOS-13.4.json b/Source/WebInspectorUI/Versions/Inspector-iOS-13.4.json
+index aa22a63bcd8671fe1426ae7962258ae68d32f35b..aad43fc2734662e4514ddfd9809a13eaa12b7498 100644
+--- a/Source/WebInspectorUI/Versions/Inspector-iOS-13.4.json
++++ b/Source/WebInspectorUI/Versions/Inspector-iOS-13.4.json
+@@ -913,6 +913,7 @@
+         {
+             "name": "getLoggingChannels",
+             "description": "List of the different message sources that are non-default logging channels.",
++            "targetTypes": ["page"],
+             "returns": [
+                 { "name": "channels", "type": "array", "items": { "$ref": "Channel"}, "description": "Logging channels." }
+             ]
+@@ -920,6 +921,7 @@
+          {
+             "name": "setLoggingChannelLevel",
+             "description": "Modify the level of a channel.",
++            "targetTypes": ["page"],
+             "parameters": [
+                 { "name": "source", "$ref": "ChannelSource", "description": "Logging channel to modify." },
+                 { "name": "level", "$ref": "ChannelLevel", "description": "New level." }
+diff --git a/Source/WebInspectorUI/Versions/Inspector-iOS-14.0.json b/Source/WebInspectorUI/Versions/Inspector-iOS-14.0.json
+index 949ca544604c947819ad8c463bf7bf8e5027cc69..443bb432f69285a212f58deb1c97c4c50d684716 100644
+--- a/Source/WebInspectorUI/Versions/Inspector-iOS-14.0.json
++++ b/Source/WebInspectorUI/Versions/Inspector-iOS-14.0.json
+@@ -1098,6 +1098,7 @@
+         {
+             "name": "getLoggingChannels",
+             "description": "List of the different message sources that are non-default logging channels.",
++            "targetTypes": ["page"],
+             "returns": [
+                 { "name": "channels", "type": "array", "items": { "$ref": "Channel"}, "description": "Logging channels." }
+             ]
+@@ -1105,6 +1106,7 @@
+          {
+             "name": "setLoggingChannelLevel",
+             "description": "Modify the level of a channel.",
++            "targetTypes": ["page"],
+             "parameters": [
+                 { "name": "source", "$ref": "ChannelSource", "description": "Logging channel to modify." },
+                 { "name": "level", "$ref": "ChannelLevel", "description": "New level." }
+diff --git a/Source/WebInspectorUI/Versions/Inspector-iOS-14.5.json b/Source/WebInspectorUI/Versions/Inspector-iOS-14.5.json
+index d889ffa70683ccbe1d6802b7d28d7c3001ab8f50..eb3d5965740b4f052b5b6556df904968d6e56614 100644
+--- a/Source/WebInspectorUI/Versions/Inspector-iOS-14.5.json
++++ b/Source/WebInspectorUI/Versions/Inspector-iOS-14.5.json
+@@ -1129,6 +1129,7 @@
+         {
+             "name": "getLoggingChannels",
+             "description": "List of the different message sources that are non-default logging channels.",
++            "targetTypes": ["page"],
+             "returns": [
+                 { "name": "channels", "type": "array", "items": { "$ref": "Channel"}, "description": "Logging channels." }
+             ]
+@@ -1136,6 +1137,7 @@
+          {
+             "name": "setLoggingChannelLevel",
+             "description": "Modify the level of a channel.",
++            "targetTypes": ["page"],
+             "parameters": [
+                 { "name": "source", "$ref": "ChannelSource", "description": "Logging channel to modify." },
+                 { "name": "level", "$ref": "ChannelLevel", "description": "New level." }
+diff --git a/Source/WebInspectorUI/Versions/Inspector-iOS-15.0.json b/Source/WebInspectorUI/Versions/Inspector-iOS-15.0.json
+index 122f3172c297d66c73cc1bee88b486a5dcc6d422..99f3d207e4575403f849fad2c0641a2885708a3e 100644
+--- a/Source/WebInspectorUI/Versions/Inspector-iOS-15.0.json
++++ b/Source/WebInspectorUI/Versions/Inspector-iOS-15.0.json
+@@ -1160,6 +1160,7 @@
+         {
+             "name": "getLoggingChannels",
+             "description": "List of the different message sources that are non-default logging channels.",
++            "targetTypes": ["page"],
+             "returns": [
+                 { "name": "channels", "type": "array", "items": { "$ref": "Channel"}, "description": "Logging channels." }
+             ]
+@@ -1167,6 +1168,7 @@
+          {
+             "name": "setLoggingChannelLevel",
+             "description": "Modify the level of a channel.",
++            "targetTypes": ["page"],
+             "parameters": [
+                 { "name": "source", "$ref": "ChannelSource", "description": "Logging channel to modify." },
+                 { "name": "level", "$ref": "ChannelLevel", "description": "New level." }
+diff --git a/Source/WebInspectorUI/Versions/Inspector-iOS-15.4.json b/Source/WebInspectorUI/Versions/Inspector-iOS-15.4.json
+index 73080831e42e72160edd24de6fcdae35f69e28cf..d4691e8945191d378cbefd89729f6d0ab53d6cc1 100644
+--- a/Source/WebInspectorUI/Versions/Inspector-iOS-15.4.json
++++ b/Source/WebInspectorUI/Versions/Inspector-iOS-15.4.json
+@@ -1167,6 +1167,7 @@
+         {
+             "name": "getLoggingChannels",
+             "description": "List of the different message sources that are non-default logging channels.",
++            "targetTypes": ["page"],
+             "returns": [
+                 { "name": "channels", "type": "array", "items": { "$ref": "Channel"}, "description": "Logging channels." }
+             ]
+@@ -1174,6 +1175,7 @@
+          {
+             "name": "setLoggingChannelLevel",
+             "description": "Modify the level of a channel.",
++            "targetTypes": ["page"],
+             "parameters": [
+                 { "name": "source", "$ref": "ChannelSource", "description": "Logging channel to modify." },
+                 { "name": "level", "$ref": "ChannelLevel", "description": "New level." }
+diff --git a/Source/WebInspectorUI/Versions/Inspector-iOS-16.0.json b/Source/WebInspectorUI/Versions/Inspector-iOS-16.0.json
+index e7f6a21dec75ade72038d86a30fd012b09cb7b8d..df21d2b8a93811a2c4144ec73415cbf4625879be 100644
+--- a/Source/WebInspectorUI/Versions/Inspector-iOS-16.0.json
++++ b/Source/WebInspectorUI/Versions/Inspector-iOS-16.0.json
+@@ -1182,6 +1182,7 @@
+         {
+             "name": "getLoggingChannels",
+             "description": "List of the different message sources that are non-default logging channels.",
++            "targetTypes": ["page"],
+             "returns": [
+                 { "name": "channels", "type": "array", "items": { "$ref": "Channel"}, "description": "Logging channels." }
+             ]
+@@ -1189,6 +1190,7 @@
+          {
+             "name": "setLoggingChannelLevel",
+             "description": "Modify the level of a channel.",
++            "targetTypes": ["page"],
+             "parameters": [
+                 { "name": "source", "$ref": "ChannelSource", "description": "Logging channel to modify." },
+                 { "name": "level", "$ref": "ChannelLevel", "description": "New level." }
+diff --git a/Source/WebInspectorUI/Versions/Inspector-iOS-16.4.json b/Source/WebInspectorUI/Versions/Inspector-iOS-16.4.json
+index 4511f443992bc87967b2ababff7db307d091f91a..b3b5db2abaf8f19d324a3765c30fde71dd870664 100644
+--- a/Source/WebInspectorUI/Versions/Inspector-iOS-16.4.json
++++ b/Source/WebInspectorUI/Versions/Inspector-iOS-16.4.json
+@@ -1204,6 +1204,7 @@
+         {
+             "name": "getLoggingChannels",
+             "description": "List of the different message sources that are non-default logging channels.",
++            "targetTypes": ["page"],
+             "returns": [
+                 { "name": "channels", "type": "array", "items": { "$ref": "Channel"}, "description": "Logging channels." }
+             ]
+@@ -1211,6 +1212,7 @@
+          {
+             "name": "setLoggingChannelLevel",
+             "description": "Modify the level of a channel.",
++            "targetTypes": ["page"],
+             "parameters": [
+                 { "name": "source", "$ref": "ChannelSource", "description": "Logging channel to modify." },
+                 { "name": "level", "$ref": "ChannelLevel", "description": "New level." }
+diff --git a/Source/WebInspectorUI/Versions/Inspector-iOS-17.0.json b/Source/WebInspectorUI/Versions/Inspector-iOS-17.0.json
+index f0ac3a1eccfe9d8e3e75d186694e9899b67ba7b8..48615a34acef0c11085ed6fab5d5cbb34a504c22 100644
+--- a/Source/WebInspectorUI/Versions/Inspector-iOS-17.0.json
++++ b/Source/WebInspectorUI/Versions/Inspector-iOS-17.0.json
+@@ -1211,6 +1211,7 @@
+         {
+             "name": "getLoggingChannels",
+             "description": "List of the different message sources that are non-default logging channels.",
++            "targetTypes": ["page"],
+             "returns": [
+                 { "name": "channels", "type": "array", "items": { "$ref": "Channel"}, "description": "Logging channels." }
+             ]
+@@ -1218,6 +1219,7 @@
+          {
+             "name": "setLoggingChannelLevel",
+             "description": "Modify the level of a channel.",
++            "targetTypes": ["page"],
+             "parameters": [
+                 { "name": "source", "$ref": "ChannelSource", "description": "Logging channel to modify." },
+                 { "name": "level", "$ref": "ChannelLevel", "description": "New level." }
+diff --git a/Source/WebInspectorUI/Versions/Inspector-iOS-17.2.json b/Source/WebInspectorUI/Versions/Inspector-iOS-17.2.json
+index 9c13ccc395bbf33787d6e3ddc220af40a9c0b0c5..5835baf40d3f0d015ce8f59b2ff0f9814f242918 100644
+--- a/Source/WebInspectorUI/Versions/Inspector-iOS-17.2.json
++++ b/Source/WebInspectorUI/Versions/Inspector-iOS-17.2.json
+@@ -1224,6 +1224,7 @@
+         {
+             "name": "getLoggingChannels",
+             "description": "List of the different message sources that are non-default logging channels.",
++            "targetTypes": ["page"],
+             "returns": [
+                 { "name": "channels", "type": "array", "items": { "$ref": "Channel"}, "description": "Logging channels." }
+             ]
+@@ -1231,6 +1232,7 @@
+          {
+             "name": "setLoggingChannelLevel",
+             "description": "Modify the level of a channel.",
++            "targetTypes": ["page"],
+             "parameters": [
+                 { "name": "source", "$ref": "ChannelSource", "description": "Logging channel to modify." },
+                 { "name": "level", "$ref": "ChannelLevel", "description": "New level." }
+diff --git a/Source/WebInspectorUI/Versions/Inspector-iOS-17.4.json b/Source/WebInspectorUI/Versions/Inspector-iOS-17.4.json
+index b06d144c420aa61981ac37b223952b49d909fff7..a8b01f0cebcafeda2a5943a32ea29fcc3561d9b4 100644
+--- a/Source/WebInspectorUI/Versions/Inspector-iOS-17.4.json
++++ b/Source/WebInspectorUI/Versions/Inspector-iOS-17.4.json
+@@ -1236,6 +1236,7 @@
+         {
+             "name": "getLoggingChannels",
+             "description": "List of the different message sources that are non-default logging channels.",
++            "targetTypes": ["page"],
+             "returns": [
+                 { "name": "channels", "type": "array", "items": { "$ref": "Channel"}, "description": "Logging channels." }
+             ]
+@@ -1243,6 +1244,7 @@
+          {
+             "name": "setLoggingChannelLevel",
+             "description": "Modify the level of a channel.",
++            "targetTypes": ["page"],
+             "parameters": [
+                 { "name": "source", "$ref": "ChannelSource", "description": "Logging channel to modify." },
+                 { "name": "level", "$ref": "ChannelLevel", "description": "New level." }
+diff --git a/Source/WebInspectorUI/Versions/Inspector-iOS-18.0.json b/Source/WebInspectorUI/Versions/Inspector-iOS-18.0.json
+index ba41cfc879c767a7b5a1aea00c31641475ee4357..41ccdf8256b6f72a2be41f8cceda507dce2f1a7f 100644
+--- a/Source/WebInspectorUI/Versions/Inspector-iOS-18.0.json
++++ b/Source/WebInspectorUI/Versions/Inspector-iOS-18.0.json
+@@ -1244,6 +1244,7 @@
+         {
+             "name": "getLoggingChannels",
+             "description": "List of the different message sources that are non-default logging channels.",
++            "targetTypes": ["page"],
+             "returns": [
+                 { "name": "channels", "type": "array", "items": { "$ref": "Channel"}, "description": "Logging channels." }
+             ]
+@@ -1251,6 +1252,7 @@
+          {
+             "name": "setLoggingChannelLevel",
+             "description": "Modify the level of a channel.",
++            "targetTypes": ["page"],
+             "parameters": [
+                 { "name": "source", "$ref": "ChannelSource", "description": "Logging channel to modify." },
+                 { "name": "level", "$ref": "ChannelLevel", "description": "New level." }
+diff --git a/Source/WebInspectorUI/Versions/Inspector-iOS-18.2.json b/Source/WebInspectorUI/Versions/Inspector-iOS-18.2.json
+index 97b992e7f5a8f7d6aa951e9c848c193eabd22f80..f7b64b9702105e1de287d0f2b53070da49cdebfd 100644
+--- a/Source/WebInspectorUI/Versions/Inspector-iOS-18.2.json
++++ b/Source/WebInspectorUI/Versions/Inspector-iOS-18.2.json
+@@ -1245,6 +1245,7 @@
+         {
+             "name": "getLoggingChannels",
+             "description": "List of the different message sources that are non-default logging channels.",
++            "targetTypes": ["page"],
+             "returns": [
+                 { "name": "channels", "type": "array", "items": { "$ref": "Channel"}, "description": "Logging channels." }
+             ]
+@@ -1252,6 +1253,7 @@
+          {
+             "name": "setLoggingChannelLevel",
+             "description": "Modify the level of a channel.",
++            "targetTypes": ["page"],
+             "parameters": [
+                 { "name": "source", "$ref": "ChannelSource", "description": "Logging channel to modify." },
+                 { "name": "level", "$ref": "ChannelLevel", "description": "New level." }
+diff --git a/Source/WebInspectorUI/Versions/Inspector-iOS-18.4.json b/Source/WebInspectorUI/Versions/Inspector-iOS-18.4.json
+index 98c6af8eb1be19c4927391044714aa568c74ddbd..baf9d6bcc8fe1c4e17869ddfcf85c4e86aba9cf8 100644
+--- a/Source/WebInspectorUI/Versions/Inspector-iOS-18.4.json
++++ b/Source/WebInspectorUI/Versions/Inspector-iOS-18.4.json
+@@ -1245,6 +1245,7 @@
+         {
+             "name": "getLoggingChannels",
+             "description": "List of the different message sources that are non-default logging channels.",
++            "targetTypes": ["page"],
+             "returns": [
+                 { "name": "channels", "type": "array", "items": { "$ref": "Channel"}, "description": "Logging channels." }
+             ]
+@@ -1252,6 +1253,7 @@
+          {
+             "name": "setLoggingChannelLevel",
+             "description": "Modify the level of a channel.",
++            "targetTypes": ["page"],
+             "parameters": [
+                 { "name": "source", "$ref": "ChannelSource", "description": "Logging channel to modify." },
+                 { "name": "level", "$ref": "ChannelLevel", "description": "New level." }
+diff --git a/Source/WebInspectorUI/Versions/Inspector-iOS-26.0.json b/Source/WebInspectorUI/Versions/Inspector-iOS-26.0.json
+index dd6579790cafb53cae6aff211d4da157debfe088..1e9d067c90b13805836a7a6dff5c8a4af8e3beb3 100644
+--- a/Source/WebInspectorUI/Versions/Inspector-iOS-26.0.json
++++ b/Source/WebInspectorUI/Versions/Inspector-iOS-26.0.json
+@@ -1256,6 +1256,7 @@
+         {
+             "name": "getLoggingChannels",
+             "description": "List of the different message sources that are non-default logging channels.",
++            "targetTypes": ["page"],
+             "returns": [
+                 { "name": "channels", "type": "array", "items": { "$ref": "Channel"}, "description": "Logging channels." }
+             ]
+@@ -1263,6 +1264,7 @@
+          {
+             "name": "setLoggingChannelLevel",
+             "description": "Modify the level of a channel.",
++            "targetTypes": ["page"],
+             "parameters": [
+                 { "name": "source", "$ref": "ChannelSource", "description": "Logging channel to modify." },
+                 { "name": "level", "$ref": "ChannelLevel", "description": "New level." }
+diff --git a/Source/WebInspectorUI/Versions/Inspector-iOS-26.2.json b/Source/WebInspectorUI/Versions/Inspector-iOS-26.2.json
+index 8b81a4af329517937ed8ef9e99ce0e7a0ab91362..6a24e6744f2d8fa0f90ae883a9952c87c2ed021f 100644
+--- a/Source/WebInspectorUI/Versions/Inspector-iOS-26.2.json
++++ b/Source/WebInspectorUI/Versions/Inspector-iOS-26.2.json
+@@ -1256,6 +1256,7 @@
+         {
+             "name": "getLoggingChannels",
+             "description": "List of the different message sources that are non-default logging channels.",
++            "targetTypes": ["frame", "page"],
+             "returns": [
+                 { "name": "channels", "type": "array", "items": { "$ref": "Channel"}, "description": "Logging channels." }
+             ]
+@@ -1263,6 +1264,7 @@
+          {
+             "name": "setLoggingChannelLevel",
+             "description": "Modify the level of a channel.",
++            "targetTypes": ["frame", "page"],
+             "parameters": [
+                 { "name": "source", "$ref": "ChannelSource", "description": "Logging channel to modify." },
+                 { "name": "level", "$ref": "ChannelLevel", "description": "New level." }
+diff --git a/Source/WebInspectorUI/Versions/Inspector-iOS-26.4.json b/Source/WebInspectorUI/Versions/Inspector-iOS-26.4.json
+index 005bcb2dd4df54dd761e8eceb8d23d86fca063cc..7fc726fceb1fecac768b02f77a93a5c215d7d21b 100644
+--- a/Source/WebInspectorUI/Versions/Inspector-iOS-26.4.json
++++ b/Source/WebInspectorUI/Versions/Inspector-iOS-26.4.json
+@@ -1256,6 +1256,7 @@
+         {
+             "name": "getLoggingChannels",
+             "description": "List of the different message sources that are non-default logging channels.",
++            "targetTypes": ["frame", "page"],
+             "returns": [
+                 { "name": "channels", "type": "array", "items": { "$ref": "Channel"}, "description": "Logging channels." }
+             ]
+@@ -1263,6 +1264,7 @@
+          {
+             "name": "setLoggingChannelLevel",
+             "description": "Modify the level of a channel.",
++            "targetTypes": ["frame", "page"],
+             "parameters": [
+                 { "name": "source", "$ref": "ChannelSource", "description": "Logging channel to modify." },
+                 { "name": "level", "$ref": "ChannelLevel", "description": "New level." }
+diff --git a/Source/WebInspectorUI/Versions/Inspector-macOS-13.0.json b/Source/WebInspectorUI/Versions/Inspector-macOS-13.0.json
+index 3bd3ff50fec47734d1b1b13fb0553dd2365090fb..f5e10f68f26a0ef7de9685e7f398e1b448293f23 100644
+--- a/Source/WebInspectorUI/Versions/Inspector-macOS-13.0.json
++++ b/Source/WebInspectorUI/Versions/Inspector-macOS-13.0.json
+@@ -1182,6 +1182,7 @@
+         {
+             "name": "getLoggingChannels",
+             "description": "List of the different message sources that are non-default logging channels.",
++            "targetTypes": ["page"],
+             "returns": [
+                 { "name": "channels", "type": "array", "items": { "$ref": "Channel"}, "description": "Logging channels." }
+             ]
+@@ -1189,6 +1190,7 @@
+          {
+             "name": "setLoggingChannelLevel",
+             "description": "Modify the level of a channel.",
++            "targetTypes": ["page"],
+             "parameters": [
+                 { "name": "source", "$ref": "ChannelSource", "description": "Logging channel to modify." },
+                 { "name": "level", "$ref": "ChannelLevel", "description": "New level." }
+diff --git a/Source/WebInspectorUI/Versions/Inspector-macOS-13.3.json b/Source/WebInspectorUI/Versions/Inspector-macOS-13.3.json
+index c021ae166fc3b577a8076e00ecc74751e37d9bf7..3b578ade87ff400f519933ad33c13e73d46cd8c0 100644
+--- a/Source/WebInspectorUI/Versions/Inspector-macOS-13.3.json
++++ b/Source/WebInspectorUI/Versions/Inspector-macOS-13.3.json
+@@ -1204,6 +1204,7 @@
+         {
+             "name": "getLoggingChannels",
+             "description": "List of the different message sources that are non-default logging channels.",
++            "targetTypes": ["page"],
+             "returns": [
+                 { "name": "channels", "type": "array", "items": { "$ref": "Channel"}, "description": "Logging channels." }
+             ]
+@@ -1211,6 +1212,7 @@
+          {
+             "name": "setLoggingChannelLevel",
+             "description": "Modify the level of a channel.",
++            "targetTypes": ["page"],
+             "parameters": [
+                 { "name": "source", "$ref": "ChannelSource", "description": "Logging channel to modify." },
+                 { "name": "level", "$ref": "ChannelLevel", "description": "New level." }
+diff --git a/Source/WebInspectorUI/Versions/Inspector-macOS-14.0.json b/Source/WebInspectorUI/Versions/Inspector-macOS-14.0.json
+index afda9ac1be97626ec0b19ff8016f3a6ea9b26a1d..e824873c589131b822c329389aac76f32e621aa0 100644
+--- a/Source/WebInspectorUI/Versions/Inspector-macOS-14.0.json
++++ b/Source/WebInspectorUI/Versions/Inspector-macOS-14.0.json
+@@ -1211,6 +1211,7 @@
+         {
+             "name": "getLoggingChannels",
+             "description": "List of the different message sources that are non-default logging channels.",
++            "targetTypes": ["page"],
+             "returns": [
+                 { "name": "channels", "type": "array", "items": { "$ref": "Channel"}, "description": "Logging channels." }
+             ]
+@@ -1218,6 +1219,7 @@
+          {
+             "name": "setLoggingChannelLevel",
+             "description": "Modify the level of a channel.",
++            "targetTypes": ["page"],
+             "parameters": [
+                 { "name": "source", "$ref": "ChannelSource", "description": "Logging channel to modify." },
+                 { "name": "level", "$ref": "ChannelLevel", "description": "New level." }
+diff --git a/Source/WebInspectorUI/Versions/Inspector-macOS-14.2.json b/Source/WebInspectorUI/Versions/Inspector-macOS-14.2.json
+index 8ad205b9e5c368b4be7accc82aedfa3ce72c118c..f7eb448d46611cea98cc9909a3211247a293ffe2 100644
+--- a/Source/WebInspectorUI/Versions/Inspector-macOS-14.2.json
++++ b/Source/WebInspectorUI/Versions/Inspector-macOS-14.2.json
+@@ -1224,6 +1224,7 @@
+         {
+             "name": "getLoggingChannels",
+             "description": "List of the different message sources that are non-default logging channels.",
++            "targetTypes": ["page"],
+             "returns": [
+                 { "name": "channels", "type": "array", "items": { "$ref": "Channel"}, "description": "Logging channels." }
+             ]
+@@ -1231,6 +1232,7 @@
+          {
+             "name": "setLoggingChannelLevel",
+             "description": "Modify the level of a channel.",
++            "targetTypes": ["page"],
+             "parameters": [
+                 { "name": "source", "$ref": "ChannelSource", "description": "Logging channel to modify." },
+                 { "name": "level", "$ref": "ChannelLevel", "description": "New level." }
+diff --git a/Source/WebInspectorUI/Versions/Inspector-macOS-14.4.json b/Source/WebInspectorUI/Versions/Inspector-macOS-14.4.json
+index 4a273089357b6fdbcc9d2420bd145b10c1ab872b..6289577343f9ee9867de400e6a01a0f7dcec0d35 100644
+--- a/Source/WebInspectorUI/Versions/Inspector-macOS-14.4.json
++++ b/Source/WebInspectorUI/Versions/Inspector-macOS-14.4.json
+@@ -1236,6 +1236,7 @@
+         {
+             "name": "getLoggingChannels",
+             "description": "List of the different message sources that are non-default logging channels.",
++            "targetTypes": ["page"],
+             "returns": [
+                 { "name": "channels", "type": "array", "items": { "$ref": "Channel"}, "description": "Logging channels." }
+             ]
+@@ -1243,6 +1244,7 @@
+          {
+             "name": "setLoggingChannelLevel",
+             "description": "Modify the level of a channel.",
++            "targetTypes": ["page"],
+             "parameters": [
+                 { "name": "source", "$ref": "ChannelSource", "description": "Logging channel to modify." },
+                 { "name": "level", "$ref": "ChannelLevel", "description": "New level." }
+diff --git a/Source/WebInspectorUI/Versions/Inspector-macOS-15.0.json b/Source/WebInspectorUI/Versions/Inspector-macOS-15.0.json
+index e2cdd725c18cdf3a5bdb2614e85909dccdeb2e04..8393717cf0d13872108f53bc6d542a078b686045 100644
+--- a/Source/WebInspectorUI/Versions/Inspector-macOS-15.0.json
++++ b/Source/WebInspectorUI/Versions/Inspector-macOS-15.0.json
+@@ -1244,6 +1244,7 @@
+         {
+             "name": "getLoggingChannels",
+             "description": "List of the different message sources that are non-default logging channels.",
++            "targetTypes": ["page"],
+             "returns": [
+                 { "name": "channels", "type": "array", "items": { "$ref": "Channel"}, "description": "Logging channels." }
+             ]
+@@ -1251,6 +1252,7 @@
+          {
+             "name": "setLoggingChannelLevel",
+             "description": "Modify the level of a channel.",
++            "targetTypes": ["page"],
+             "parameters": [
+                 { "name": "source", "$ref": "ChannelSource", "description": "Logging channel to modify." },
+                 { "name": "level", "$ref": "ChannelLevel", "description": "New level." }
+diff --git a/Source/WebInspectorUI/Versions/Inspector-macOS-15.2.json b/Source/WebInspectorUI/Versions/Inspector-macOS-15.2.json
+index 01d7de4d3b7dedfda26d411e2bfd9b5de01aac94..6ae02e2e25ec05676177c519e48bf5a2672babbb 100644
+--- a/Source/WebInspectorUI/Versions/Inspector-macOS-15.2.json
++++ b/Source/WebInspectorUI/Versions/Inspector-macOS-15.2.json
+@@ -1245,6 +1245,7 @@
+         {
+             "name": "getLoggingChannels",
+             "description": "List of the different message sources that are non-default logging channels.",
++            "targetTypes": ["page"],
+             "returns": [
+                 { "name": "channels", "type": "array", "items": { "$ref": "Channel"}, "description": "Logging channels." }
+             ]
+@@ -1252,6 +1253,7 @@
+          {
+             "name": "setLoggingChannelLevel",
+             "description": "Modify the level of a channel.",
++            "targetTypes": ["page"],
+             "parameters": [
+                 { "name": "source", "$ref": "ChannelSource", "description": "Logging channel to modify." },
+                 { "name": "level", "$ref": "ChannelLevel", "description": "New level." }
+diff --git a/Source/WebInspectorUI/Versions/Inspector-macOS-15.4.json b/Source/WebInspectorUI/Versions/Inspector-macOS-15.4.json
+index 1f3ad78e97599ad20cfa97afa5e1a3eb9ef5f7a8..8d54984b4fb98854227c2e6047b2267f93e3fa91 100644
+--- a/Source/WebInspectorUI/Versions/Inspector-macOS-15.4.json
++++ b/Source/WebInspectorUI/Versions/Inspector-macOS-15.4.json
+@@ -1245,6 +1245,7 @@
+         {
+             "name": "getLoggingChannels",
+             "description": "List of the different message sources that are non-default logging channels.",
++            "targetTypes": ["page"],
+             "returns": [
+                 { "name": "channels", "type": "array", "items": { "$ref": "Channel"}, "description": "Logging channels." }
+             ]
+@@ -1252,6 +1253,7 @@
+          {
+             "name": "setLoggingChannelLevel",
+             "description": "Modify the level of a channel.",
++            "targetTypes": ["page"],
+             "parameters": [
+                 { "name": "source", "$ref": "ChannelSource", "description": "Logging channel to modify." },
+                 { "name": "level", "$ref": "ChannelLevel", "description": "New level." }
+diff --git a/Source/WebInspectorUI/Versions/Inspector-macOS-26.0.json b/Source/WebInspectorUI/Versions/Inspector-macOS-26.0.json
+index 98bf133a8761bb3ebb4e952242b3842dbbadf588..85fe1284efe2f23e21dc8e143d680d4dbaf7918d 100644
+--- a/Source/WebInspectorUI/Versions/Inspector-macOS-26.0.json
++++ b/Source/WebInspectorUI/Versions/Inspector-macOS-26.0.json
+@@ -1256,6 +1256,7 @@
+         {
+             "name": "getLoggingChannels",
+             "description": "List of the different message sources that are non-default logging channels.",
++            "targetTypes": ["page"],
+             "returns": [
+                 { "name": "channels", "type": "array", "items": { "$ref": "Channel"}, "description": "Logging channels." }
+             ]
+@@ -1263,6 +1264,7 @@
+          {
+             "name": "setLoggingChannelLevel",
+             "description": "Modify the level of a channel.",
++            "targetTypes": ["page"],
+             "parameters": [
+                 { "name": "source", "$ref": "ChannelSource", "description": "Logging channel to modify." },
+                 { "name": "level", "$ref": "ChannelLevel", "description": "New level." }
+diff --git a/Source/WebInspectorUI/Versions/Inspector-macOS-26.2.json b/Source/WebInspectorUI/Versions/Inspector-macOS-26.2.json
+index 32de83746b3d9ad56b38a085c192009a90f69c6a..c870bfa856e4f9c8139ef07e755716a54fafccd0 100644
+--- a/Source/WebInspectorUI/Versions/Inspector-macOS-26.2.json
++++ b/Source/WebInspectorUI/Versions/Inspector-macOS-26.2.json
+@@ -1256,6 +1256,7 @@
+         {
+             "name": "getLoggingChannels",
+             "description": "List of the different message sources that are non-default logging channels.",
++            "targetTypes": ["frame", "page"],
+             "returns": [
+                 { "name": "channels", "type": "array", "items": { "$ref": "Channel"}, "description": "Logging channels." }
+             ]
+@@ -1263,6 +1264,7 @@
+          {
+             "name": "setLoggingChannelLevel",
+             "description": "Modify the level of a channel.",
++            "targetTypes": ["frame", "page"],
+             "parameters": [
+                 { "name": "source", "$ref": "ChannelSource", "description": "Logging channel to modify." },
+                 { "name": "level", "$ref": "ChannelLevel", "description": "New level." }
+diff --git a/Source/WebInspectorUI/Versions/Inspector-macOS-26.4.json b/Source/WebInspectorUI/Versions/Inspector-macOS-26.4.json
+index 006a91af89bcc22e6fa95b2f429cd9e69db019b6..2fa5004a1b2a7460905e5a7e79342e7332ede523 100644
+--- a/Source/WebInspectorUI/Versions/Inspector-macOS-26.4.json
++++ b/Source/WebInspectorUI/Versions/Inspector-macOS-26.4.json
+@@ -1256,6 +1256,7 @@
+         {
+             "name": "getLoggingChannels",
+             "description": "List of the different message sources that are non-default logging channels.",
++            "targetTypes": ["frame", "page"],
+             "returns": [
+                 { "name": "channels", "type": "array", "items": { "$ref": "Channel"}, "description": "Logging channels." }
+             ]
+@@ -1263,6 +1264,7 @@
+          {
+             "name": "setLoggingChannelLevel",
+             "description": "Modify the level of a channel.",
++            "targetTypes": ["frame", "page"],
+             "parameters": [
+                 { "name": "source", "$ref": "ChannelSource", "description": "Logging channel to modify." },
+                 { "name": "level", "$ref": "ChannelLevel", "description": "New level." }
