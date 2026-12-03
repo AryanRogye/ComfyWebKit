@@ -161,6 +161,16 @@ class SomeWKWebViewContainer: WKWebView {
 config.preferences.setAllowsPictureInPictureMediaPlayback(true)
 ```
 
+### Allow WKWebView Active In The Background
+
+`webView.setPageActive` allows the `WKWebView` to become active in the background, this was created so that
+agents can work in pages in the background
+
+**Usage:**
+```swift
+webView.setPageActive(true)
+```
+
 ## Patch-based development in one checkout
 
 Work and build in this directory. `WebKitBuild/` stays where it is. The published

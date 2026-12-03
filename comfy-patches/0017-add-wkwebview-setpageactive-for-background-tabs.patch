@@ -1,0 +1,141 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: AryanRogye <aryan.rogye@gmail.com>
+Date: Wed, 02 Dec 2026 21:03:35 -0600
+Subject: [PATCH] Add WKWebView.setPageActive for background tabs
+
+---
+diff --git a/Source/WebKit/UIProcess/API/Cocoa/WKWebView.h b/Source/WebKit/UIProcess/API/Cocoa/WKWebView.h
+index df302de5542e7dadc193e9ec0722a99c9e475810..9edca15b9a3b20d995db44c5827adc9b7f6f3a3f 100644
+--- a/Source/WebKit/UIProcess/API/Cocoa/WKWebView.h
++++ b/Source/WebKit/UIProcess/API/Cocoa/WKWebView.h
+@@ -286,6 +286,12 @@ typedef NS_ENUM(NSInteger, WKFullscreenState) {
+  */
+ - (void)stopLoading;
+ 
++/*! @abstract Overrides page focus, window activation, and visibility for web content.
++ @param active Pass YES to keep the page active while its view is in the background,
++ or NO to restore tracking from the view.
++ */
++- (void)setPageActive:(BOOL)active NS_SWIFT_NAME(setPageActive(_:));
++
+ /* @abstract Evaluates the given JavaScript string.
+  @param javaScriptString The JavaScript string to evaluate.
+  @param completionHandler A block to invoke when script evaluation completes or fails.
+diff --git a/Source/WebKit/UIProcess/API/Cocoa/WKWebView.mm b/Source/WebKit/UIProcess/API/Cocoa/WKWebView.mm
+index 2df0ad4b1f04da358ce8607c2c785bc03e80c07c..3437f5f411ba709527d20423d822c25ed95adf78 100644
+--- a/Source/WebKit/UIProcess/API/Cocoa/WKWebView.mm
++++ b/Source/WebKit/UIProcess/API/Cocoa/WKWebView.mm
+@@ -1272,6 +1272,12 @@ static void addBrowsingContextControllerMethodStubsIfNeeded()
+     _page->stopLoading();
+ }
+ 
++- (void)setPageActive:(BOOL)active
++{
++    THROW_IF_SUSPENDED;
++    _page->setPageActive(active);
++}
++
+ - (void)evaluateJavaScript:(NSString *)javaScriptString completionHandler:(void (^)(id, NSError *))completionHandler
+ {
+     THROW_IF_SUSPENDED;
+diff --git a/Source/WebKit/UIProcess/WebPageProxy.cpp b/Source/WebKit/UIProcess/WebPageProxy.cpp
+index a1a8b143a8ca0714ba0189ff56f9a2dda684f934..f2705f0c3940733f1c0d82be8d24aeeec52641a1 100644
+--- a/Source/WebKit/UIProcess/WebPageProxy.cpp
++++ b/Source/WebKit/UIProcess/WebPageProxy.cpp
+@@ -3458,18 +3458,18 @@ void WebPageProxy::updateActivityState(OptionSet<ActivityState> flagsToUpdate)
+     if (!pageClient)
+         return;
+     internals().activityState.remove(flagsToUpdate);
+-    if (flagsToUpdate & ActivityState::IsFocused && pageClient->isViewFocused())
++    if (flagsToUpdate & ActivityState::IsFocused && (m_shouldForcePageActive || pageClient->isViewFocused()))
+         internals().activityState.add(ActivityState::IsFocused);
+-    if (flagsToUpdate & ActivityState::WindowIsActive && pageClient->isViewWindowActive())
++    if (flagsToUpdate & ActivityState::WindowIsActive && (m_shouldForcePageActive || pageClient->isViewWindowActive()))
+         internals().activityState.add(ActivityState::WindowIsActive);
+     if (flagsToUpdate & ActivityState::IsVisible) {
+-        bool isNowVisible = pageClient->isMainViewVisible();
++        bool isNowVisible = m_shouldForcePageActive || pageClient->isMainViewVisible();
+         if (isNowVisible)
+             internals().activityState.add(ActivityState::IsVisible);
+         if (wasVisible != isNowVisible)
+             WEBPAGEPROXY_RELEASE_LOG(ViewState, "updateActivityState: view visibility state changed %d -> %d", wasVisible, isNowVisible);
+     }
+-    if (flagsToUpdate & ActivityState::IsVisibleOrOccluded && pageClient->isViewVisibleOrOccluded())
++    if (flagsToUpdate & ActivityState::IsVisibleOrOccluded && (m_shouldForcePageActive || pageClient->isViewVisibleOrOccluded()))
+         internals().activityState.add(ActivityState::IsVisibleOrOccluded);
+     if (flagsToUpdate & ActivityState::IsInWindow && pageClient->isViewInWindow())
+         internals().activityState.add(ActivityState::IsInWindow);
+@@ -3478,7 +3478,7 @@ void WebPageProxy::updateActivityState(OptionSet<ActivityState> flagsToUpdate)
+     if (pageClient->isMainViewVisible() && m_mediaUsageManager && m_mediaUsageManager->isPlayingVideoInViewport())
+         isVisuallyIdle = false;
+ #endif
+-    if (flagsToUpdate & ActivityState::IsVisuallyIdle && isVisuallyIdle)
++    if (flagsToUpdate & ActivityState::IsVisuallyIdle && !m_shouldForcePageActive && isVisuallyIdle)
+         internals().activityState.add(ActivityState::IsVisuallyIdle);
+     if (flagsToUpdate & ActivityState::IsAudible && isPlayingAudio() && !(internals().mutedState.contains(MediaProducerMutedState::AudioIsMuted)))
+         internals().activityState.add(ActivityState::IsAudible);
+@@ -3896,6 +3896,15 @@ void WebPageProxy::setBaseWritingDirection(WritingDirection direction)
+     send(Messages::WebPage::SetBaseWritingDirection(direction));
+ }
+ 
++void WebPageProxy::setPageActive(bool isActive)
++{
++    if (m_shouldForcePageActive == isActive)
++        return;
++
++    m_shouldForcePageActive = isActive;
++    activityStateDidChange({ ActivityState::IsFocused, ActivityState::WindowIsActive, ActivityState::IsVisible }, ActivityStateChangeDispatchMode::Immediate);
++}
++
+ const EditorState& WebPageProxy::editorState() const
+ {
+     if (RefPtr frame = focusedFrame()) {
+diff --git a/Source/WebKit/UIProcess/WebPageProxy.h b/Source/WebKit/UIProcess/WebPageProxy.h
+index 9f1ca8f5d91a3a60d1bf58542f7a1404dfa3ead1..50d6d73c30dc42aedb0184c9feab5fa4679af08c 100644
+--- a/Source/WebKit/UIProcess/WebPageProxy.h
++++ b/Source/WebKit/UIProcess/WebPageProxy.h
+@@ -1151,6 +1151,8 @@ public:
+     void changeListType();
+ 
+     void setBaseWritingDirection(WebCore::WritingDirection);
++    // Passing false restores focus, window activation, and visibility tracking from the PageClient.
++    void setPageActive(bool);
+ 
+     bool NODELETE maintainsInactiveSelection() const;
+     void NODELETE setMaintainsInactiveSelection(bool);
+@@ -4073,6 +4075,7 @@ private:
+     bool m_hitRenderTreeSizeThreshold { false };
+ 
+     bool m_suppressVisibilityUpdates { false };
++    bool m_shouldForcePageActive { false };
+     bool m_autoSizingShouldExpandToViewHeight { false };
+ 
+     float m_mediaVolume { 1 };
+diff --git a/Tools/TestWebKitAPI/Tests/WebKit/WKWebView/FocusWebView.mm b/Tools/TestWebKitAPI/Tests/WebKit/WKWebView/FocusWebView.mm
+index b885896d38648eeaa3b778843097310621270b84..923f7d4b6e062144922f9bb7b753e669325c6d52 100644
+--- a/Tools/TestWebKitAPI/Tests/WebKit/WKWebView/FocusWebView.mm
++++ b/Tools/TestWebKitAPI/Tests/WebKit/WKWebView/FocusWebView.mm
+@@ -104,6 +104,23 @@ static bool didFocusInnerFrameInput = false;
+ 
+ namespace TestWebKitAPI {
+ 
++TEST(FocusWebView, SetPageActiveWhileDetached)
++{
++    RetainPtr configuration = adoptNS([[WKWebViewConfiguration alloc] init]);
++    RetainPtr webView = adoptNS([[TestWKWebView alloc] initWithFrame:CGRectMake(0, 0, 400, 400) configuration:configuration.get() addToWindow:NO]);
++
++    [webView setPageActive:YES];
++    [webView synchronouslyLoadHTMLString:@"<script>window.hadFocusOnLoad = document.hasFocus()</script>"];
++    EXPECT_TRUE([[webView objectByEvaluatingJavaScript:@"window.hadFocusOnLoad"] boolValue]);
++    EXPECT_TRUE([[webView objectByEvaluatingJavaScript:@"document.hasFocus()"] boolValue]);
++
++    [webView setPageActive:NO];
++    EXPECT_FALSE([[webView objectByEvaluatingJavaScript:@"document.hasFocus()"] boolValue]);
++
++    [webView setPageActive:YES];
++    EXPECT_TRUE([[webView objectByEvaluatingJavaScript:@"document.hasFocus()"] boolValue]);
++}
++
+ static auto advanceFocusRelinquishToChrome = R"FOCUSRESOURCE(
+ <div id="div1" contenteditable="true" tabindex="1">Main 1</div><br>
+ )FOCUSRESOURCE"_s;
